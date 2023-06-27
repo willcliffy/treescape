@@ -1,3 +1,4 @@
+@tool
 extends Node
 
 # Scenes
@@ -60,9 +61,9 @@ const DISTANCE_TO_REGENERATE_MAP: float = 10.0
 const BANK_AT_MAP_EDGE: bool = false;
 
 # Rendering
-const RENDER_DISTANCE: float = 7.0
-const RENDER_CHUNK_SIZE: float = 50.0
-const RENDER_CHUNK_DENSITY: float = 10.0
+const RENDER_DISTANCE: float = 5.0
+const RENDER_CHUNK_SIZE: float = 100.0
+const RENDER_CHUNK_DENSITY: float = 1.0
 const RENDER_VERT_STEP: float = RENDER_CHUNK_SIZE / RENDER_CHUNK_DENSITY
 const RENDER_UV_STEP: float = 1.0 / RENDER_CHUNK_DENSITY 
 
@@ -173,21 +174,16 @@ func generate(x, z) -> void:
 
 
 func add_chunk(chunk_position):
-	# only add a single chunk per frame, otherwise you throttle fps like crazy
 	var position = Vector3(chunk_position.x * RENDER_CHUNK_SIZE, 0, chunk_position.y * RENDER_CHUNK_SIZE)
-	var arr = build_mesh_arrays(position)
-	var chunk_mesh = create_chunk_mesh(arr, chunk_position)
+	var chunk_mesh = create_chunk_mesh(build_mesh_arrays(position), chunk_position)
 	create_navigation_region(chunk_mesh)
 
 
-func build_mesh_arrays(position: Vector3):
-	var arr = []
-	arr.resize(Mesh.ARRAY_MAX)
+func build_surface_tool(position: Vector3) -> SurfaceTool:
+	var st = SurfaceTool.new()
 
-	var verts = PackedVector3Array()
-	var norms = PackedVector3Array()
-	var uvs   = PackedVector2Array()
-	var inds  = PackedInt32Array()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(terrain_material)
 
 	for x in RENDER_CHUNK_DENSITY + 1:
 		for z in RENDER_CHUNK_DENSITY + 1:
@@ -200,9 +196,9 @@ func build_mesh_arrays(position: Vector3):
 			var right = vert - Vector3(vert.x + RENDER_VERT_STEP, sample_terrain_noise(vert.x + RENDER_VERT_STEP, vert.z), vert.z)
 			var norm = top.cross(right).normalized()
 
-			verts.push_back(vert)
-			norms.push_back(norm)
-			uvs.push_back(uv)
+			st.add_vertex(vert)
+			st.add_normal(norm)
+			st.add_uv(uv)
 
 			# Make & index a clockwise face from verts a, b, c, d
 			if x < RENDER_CHUNK_DENSITY and z < RENDER_CHUNK_DENSITY:
@@ -211,33 +207,21 @@ func build_mesh_arrays(position: Vector3):
 				var d = (RENDER_CHUNK_DENSITY + 1) * (x + 1) + z
 				var c = d + 1
 
-				inds.push_back(d)
-				inds.push_back(b)
-				inds.push_back(a)
+				st.add_triangle_fan([d, b, a, d, c, b])
 
-				inds.push_back(d)
-				inds.push_back(c)
-				inds.push_back(b)
-
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_NORMAL] = norms
-	arr[Mesh.ARRAY_INDEX]  = inds
-
-	return arr
+	return st
 
 
-func create_chunk_mesh(arr, chunk_position: Vector2) -> MeshInstance3D:
+func create_chunk_mesh(st: SurfaceTool, chunk_position: Vector2) -> MeshInstance3D:
 	var chunk_mesh = MeshInstance3D.new()
-	chunk_mesh.mesh = ArrayMesh.new()
-	chunk_mesh.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	chunk_mesh.mesh.surface_set_material(0, terrain_material)
 
-	_loaded_chunks[make_chunk_key(chunk_position)] = chunk_mesh
-
+	chunk_mesh.mesh = st.commit()
 	chunk_mesh.create_trimesh_collision()
+
 	add_child(chunk_mesh)
 	chunk_mesh.set_owner(self)
+
+	_loaded_chunks[make_chunk_key(chunk_position)] = chunk_mesh
 
 	return chunk_mesh
 
@@ -287,6 +271,10 @@ func try_place_tree(terrain_pos: Vector3) -> Node3D:
 	tree_instance.transform.basis = Basis(random_rotation) # Set the rotation of the tree instance
 	tree_locations.append(terrain_pos)
 	return tree_instance
+
+
+func try_place_water():
+	SurfaceTool.new()
 
 
 func remove_chunk(key: String) -> void:
